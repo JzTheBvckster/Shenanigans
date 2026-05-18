@@ -13,6 +13,7 @@ const {
   deriveProjectLifecycle,
   normalizeApprovalStatus,
 } = require("../../lib/project-lifecycle");
+const { isDemoMode, list, create, update, remove } = require("../../lib/demo");
 
 const COLLECTION = "projects";
 const ALLOWED_PROJECT_STATUSES = new Set([
@@ -161,6 +162,9 @@ module.exports = withSecurity(
     if (!session) return;
 
     const actor = await getActorContext(session);
+    if (isDemoMode()) {
+      return handleDemoProjects(req, res, actor, session);
+    }
 
     if (isEmployee(actor) && req.method !== "GET") {
       return res
@@ -740,3 +744,132 @@ module.exports = withSecurity(
   },
   { maxRequests: 30 },
 );
+
+function handleDemoProjects(req, res, actor, session) {
+  const method = req.method;
+  const segments = (req.url || "").split("/").filter(Boolean);
+  const entityId =
+    segments.length >= 3
+      ? decodeURIComponent(segments[2].split("?")[0])
+      : null;
+
+  if (method === "GET") {
+    let projects = list("projects").map((project) => ({
+      ...project,
+      ...deriveProjectLifecycle(project),
+    }));
+    if (!isManagingDirector(actor)) {
+      projects = projects.filter((project) =>
+        canAccessDepartment(actor, project.department),
+      );
+    }
+    return res.status(200).json({ ok: true, data: projects });
+  }
+
+  if (isEmployee(actor)) {
+    return res
+      .status(403)
+      .json({ ok: false, error: "Access denied for employee role." });
+  }
+
+  if (method === "POST") {
+    if (!(isManagingDirector(actor) || isProjectManager(actor))) {
+      return res.status(403).json({ ok: false, error: "Access denied." });
+    }
+    const body = req.body || {};
+    if (!body.name) {
+      return res
+        .status(400)
+        .json({ ok: false, error: "Project name is required." });
+    }
+    if (!isManagingDirector(actor)) {
+      body.department = actor.department || "";
+      body.projectManager =
+        actor.displayName || actor.email || body.projectManager || "";
+      body.projectManagerId = actor.uid || body.projectManagerId || "";
+    }
+    const now = Date.now();
+    const record = create("projects", {
+      ...body,
+      createdAt: now,
+      updatedAt: now,
+      createdById: (session.user && session.user.uid) || "",
+      createdByName:
+        (session.user && (session.user.displayName || session.user.email)) ||
+        "",
+      createdByRole: normalizeRole(actor.role || (session.user && session.user.role)),
+      approvalStatus: isManagingDirector(actor) ? "APPROVED" : "PENDING",
+    });
+    return res.status(201).json({ ok: true, data: record });
+  }
+
+  if (method === "PUT") {
+    if (!entityId) {
+      return res
+        .status(400)
+        .json({ ok: false, error: "Project ID is required in path." });
+    }
+    const body = { ...(req.body || {}) };
+    const existing = list("projects").find((project) => project.id === entityId);
+    if (!existing) {
+      return res
+        .status(404)
+        .json({ ok: false, error: "Project not found." });
+    }
+    if (
+      !isManagingDirector(actor) &&
+      !canAccessDepartment(actor, existing.department)
+    ) {
+      return res
+        .status(403)
+        .json({ ok: false, error: "Access denied for this department." });
+    }
+    if (!isManagingDirector(actor)) {
+      delete body.department;
+      delete body.approvalStatus;
+      delete body.approvedAt;
+      delete body.approvedById;
+      delete body.approvedByName;
+      delete body.rejectedAt;
+      delete body.rejectedById;
+      delete body.rejectedByName;
+      delete body.approvalReviewedAt;
+      delete body.approvalReviewedById;
+      delete body.approvalReviewedByName;
+      delete body.approvalReviewNote;
+    }
+    delete body.id;
+    body.updatedAt = Date.now();
+    const updated = update("projects", entityId, body);
+    if (!updated) {
+      return res
+        .status(404)
+        .json({ ok: false, error: "Project not found." });
+    }
+    return res.status(200).json({ ok: true, data: updated });
+  }
+
+  if (method === "DELETE") {
+    if (!entityId) {
+      return res
+        .status(400)
+        .json({ ok: false, error: "Project ID is required in path." });
+    }
+    if (!isManagingDirector(actor)) {
+      return res.status(403).json({
+        ok: false,
+        error: "Only Managing Directors can delete projects.",
+      });
+    }
+    const ok = remove("projects", entityId);
+    if (!ok) {
+      return res
+        .status(404)
+        .json({ ok: false, error: "Project not found." });
+    }
+    return res.status(200).json({ ok: true });
+  }
+
+  res.setHeader("Allow", "GET, POST, PUT, DELETE");
+  return res.status(405).json({ ok: false, error: "Method not allowed." });
+}

@@ -1,9 +1,6 @@
 const { db } = require("../../lib/firebase");
 const restAuth = require("../../lib/firebase-rest-auth");
-const {
-  createSession,
-  setSessionCookie,
-} = require("../../lib/session");
+const { isDemoMode } = require("../../lib/demo");
 const { withSecurity } = require("../../lib/security");
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -24,6 +21,17 @@ module.exports = withSecurity(async function handler(req, res) {
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST");
     return res.status(405).json({ ok: false, error: "Method not allowed." });
+  }
+
+  if (isDemoMode()) {
+    return res.status(409).json({
+      ok: false,
+      error: "Demo mode is active. Use the demo role buttons instead of creating an account.",
+      data: {
+        demo: true,
+        useDemoAccess: true,
+      },
+    });
   }
 
   const { displayName, email, password, role, department } = req.body || {};
@@ -104,16 +112,15 @@ module.exports = withSecurity(async function handler(req, res) {
 
 
 
-    const sessionId = await createSession(user, authResp.idToken, authResp.refreshToken);
-    setSessionCookie(res, sessionId);
-
-    const redirect = user.role === "EMPLOYEE" ? "/app?view=employee" : "/app";
     return res.status(201).json({
       ok: true,
       data: {
-        pendingApproval: false,
+        pendingApproval: true,
+        message:
+          normalizedRole === "EMPLOYEE"
+            ? "Registration submitted. Awaiting Managing Director and Project Manager approval."
+            : "Registration submitted. Awaiting Managing Director approval.",
         user: toUserPayload(user),
-        redirect,
       },
     });
   } catch (err) {

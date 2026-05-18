@@ -429,6 +429,8 @@
             html +=
               '<div class="emp-task-row clickable' +
               (isComp ? " task-completed" : "") +
+              '" role="button" tabindex="0" aria-label="Open task ' +
+              app.esc(t.title || "Untitled") +
               '" onclick="openEmpTaskDetail(\'' +
               tid +
               "')\">" +

@@ -1,4 +1,5 @@
 const { db } = require("./firebase");
+const { isDemoMode, buildDemoUser } = require("./demo");
 
 function normalizeRole(role) {
   return String(role || "").toUpperCase().replace(/\s+/g, "_");
@@ -54,6 +55,17 @@ async function resolveDepartmentByEmployeeProfile(user) {
 }
 
 async function getActorContext(session) {
+  if (isDemoMode()) {
+    const demoUser = (session && session.user) || buildDemoUser();
+    return {
+      uid: demoUser.uid,
+      email: demoUser.email.toLowerCase(),
+      displayName: demoUser.displayName,
+      role: normalizeRole(demoUser.role),
+      mdApproved: true,
+      department: demoUser.department,
+    };
+  }
   const user = (session && session.user) || {};
   const actor = {
     uid: user.uid || "",

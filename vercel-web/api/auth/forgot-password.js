@@ -1,5 +1,6 @@
 const restAuth = require("../../lib/firebase-rest-auth");
 const { withSecurity } = require("../../lib/security");
+const { isDemoMode } = require("../../lib/demo");
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_EMAIL_LENGTH = 254;
@@ -19,10 +20,12 @@ module.exports = withSecurity(async function handler(req, res) {
         return res.status(400).json({ ok: false, error: "A valid email is required." });
     }
 
-    try {
-        await restAuth.sendPasswordResetEmail(safeEmail);
-    } catch (_) {
-        // Always return success to avoid email enumeration
+    if (!isDemoMode()) {
+        try {
+            await restAuth.sendPasswordResetEmail(safeEmail);
+        } catch (_) {
+            // Always return success to avoid email enumeration
+        }
     }
 
     return res.status(200).json({

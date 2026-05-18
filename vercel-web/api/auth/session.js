@@ -1,5 +1,6 @@
 const { withSecurity } = require("../../lib/security");
 const { db } = require("../../lib/firebase");
+const { isDemoMode, buildDemoUser, getDemoRedirect } = require("../../lib/demo");
 
 function normalizeRole(role) {
   return String(role || "")
@@ -81,9 +82,39 @@ module.exports = withSecurity(
       return res.status(405).json({ ok: false, error: "Method not allowed." });
     }
 
+    if (isDemoMode()) {
+      const { parseCookie, findSession } = require("../../lib/session");
+      const sessionId = parseCookie(req.headers.cookie);
+      const demoSession = await findSession(sessionId);
+      if (!demoSession) {
+        return res.status(200).json({
+          ok: true,
+          data: { authenticated: false, demo: true },
+        });
+      }
+      const demoUser = demoSession.user || buildDemoUser();
+      return res.status(200).json({
+        ok: true,
+        data: {
+          authenticated: true,
+          user: {
+            uid: demoUser.uid,
+            email: demoUser.email,
+            displayName: demoUser.displayName,
+            role: demoUser.role,
+            department: demoUser.department,
+            mdApproved: true,
+            pmApproved: true,
+          },
+          redirect: getDemoRedirect(demoUser.role),
+          demo: true,
+        },
+      });
+    }
+
     // requireSession returns null and sends 401 on failure, but for
     // session check we handle unauthenticated gracefully.
-    const { parseCookie, findSession } = require("../../lib/session");
+    const { parseCookie, findSession, clearSessionCookie, hasApprovedAccess } = require("../../lib/session");
     const sessionId = parseCookie(req.headers.cookie);
     const session = await findSession(sessionId);
 
@@ -92,6 +123,20 @@ module.exports = withSecurity(
     }
 
     const user = await buildResolvedUser(session.user || {});
+    if (!hasApprovedAccess(user)) {
+      clearSessionCookie(res);
+      return res.status(200).json({
+        ok: true,
+        data: {
+          authenticated: false,
+          needsApproval: true,
+          message:
+            normalizeRole(user.role) === "EMPLOYEE"
+              ? "Your account is still awaiting approval."
+              : "Your account is awaiting Managing Director approval.",
+        },
+      });
+    }
     const normalRole = normalizeRole(user.role);
     const isMD = normalRole === "MANAGING_DIRECTOR";
     const isPM = normalRole === "PROJECT_MANAGER";

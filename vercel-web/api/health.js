@@ -1,4 +1,5 @@
 const { withSecurity } = require("../lib/security");
+const { isDemoMode } = require("../lib/demo");
 
 module.exports = withSecurity(async function handler(req, res) {
   if (req.method !== "GET") {
@@ -8,6 +9,6 @@ module.exports = withSecurity(async function handler(req, res) {
 
   return res.status(200).json({
     ok: true,
-    data: { status: "UP", platform: "vercel" },
+    data: { status: "UP", platform: "vercel", demo: isDemoMode() },
   });
 }, { maxRequests: 60 });

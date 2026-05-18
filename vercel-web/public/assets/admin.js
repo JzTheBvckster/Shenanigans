@@ -42,33 +42,45 @@
        DASHBOARD
        ============================================================ */
   window.loadDashboard = function () {
-    app.fetchJson("/api/dashboard/summary", function (data) {
-      document.getElementById("statEmployees").textContent =
-        data.totalEmployees || 0;
-      document.getElementById("statProjects").textContent =
-        data.activeProjects || 0;
-      document.getElementById("statInvoices").textContent =
-        data.openInvoices || 0;
-      document.getElementById("statRevenue").textContent =
-        "$" + app.formatMoney(data.totalRevenue || 0);
+    app.fetchJson(
+      "/api/dashboard/summary",
+      function (data) {
+        document.getElementById("statEmployees").textContent =
+          data.totalEmployees || 0;
+        document.getElementById("statProjects").textContent =
+          data.activeProjects || 0;
+        document.getElementById("statInvoices").textContent =
+          data.openInvoices || 0;
+        document.getElementById("statRevenue").textContent =
+          "$" + app.formatMoney(data.totalRevenue || 0);
 
-      document.getElementById("insightTotal").textContent =
-        data.totalProjects || 0;
-      document.getElementById("insightOverdue").textContent =
-        data.overdueProjects || 0;
-      document.getElementById("insightRevenue").textContent =
-        "$" + app.formatMoney(data.paidRevenue || 0);
+        document.getElementById("insightTotal").textContent =
+          data.totalProjects || 0;
+        document.getElementById("insightOverdue").textContent =
+          data.overdueProjects || 0;
+        document.getElementById("insightRevenue").textContent =
+          "$" + app.formatMoney(data.paidRevenue || 0);
 
-      var pct =
-        data.totalProjects > 0
-          ? Math.min(
-              100,
-              Math.round((data.activeProjects / data.totalProjects) * 100),
-            )
-          : 0;
-      document.getElementById("budgetPct").textContent = pct + "%";
-      document.getElementById("budgetFill").style.width = pct + "%";
-    });
+        var pct =
+          data.totalProjects > 0
+            ? Math.min(
+                100,
+                Math.round((data.activeProjects / data.totalProjects) * 100),
+              )
+            : 0;
+        document.getElementById("budgetPct").textContent = pct + "%";
+        document.getElementById("budgetFill").style.width = pct + "%";
+      },
+      function (err) {
+        app.showToast(err || "Dashboard summary could not be loaded.", "error");
+        ["statEmployees", "statProjects", "statInvoices", "statRevenue"].forEach(
+          function (id) {
+            var el = document.getElementById(id);
+            if (el) el.textContent = "0";
+          },
+        );
+      },
+    );
 
     app.fetchJson(
       "/api/projects",
@@ -80,16 +92,23 @@
       },
       function () {
         document.getElementById("projectOverviewList").innerHTML =
-          '<p style="color:#94a3b8;padding:12px">No project data available.</p>';
+          app.renderEmptyState("Project data unavailable", "Try refreshing this dashboard in a moment.");
         document.getElementById("activityList").innerHTML =
-          '<p style="color:#94a3b8;padding:12px">No activity data.</p>';
+          app.renderEmptyState("Activity unavailable", "Recent activity could not be loaded.");
       },
     );
 
-    app.fetchJson("/api/finance/invoices", function (data) {
-      app.cachedData.invoices = data;
-      renderRevenueTrendChart(data);
-    });
+    app.fetchJson(
+      "/api/finance/invoices",
+      function (data) {
+        app.cachedData.invoices = data;
+        renderRevenueTrendChart(data);
+      },
+      function (err) {
+        app.showToast(err || "Revenue trend could not be loaded.", "warn");
+        renderRevenueTrendChart([]);
+      },
+    );
 
     loadApprovalQueue();
   };
@@ -99,7 +118,7 @@
     if (!container) return;
     if (!projects || projects.length === 0) {
       container.innerHTML =
-        '<p style="color:#94a3b8;padding:12px">No projects found.</p>';
+        app.renderEmptyState("No projects yet", "Projects will appear here once they are created.");
       return;
     }
     var active = projects.filter(isProjectActive).slice(0, 5);
@@ -593,7 +612,7 @@
     });
     if (employees.length === 0) {
       html =
-        '<div class="empty-state">No employees found. Click "+ Add Employee" to get started.</div>';
+        app.renderEmptyState("No employees found", "Adjust filters or add a new employee to get started.", "Add Employee", "openEmployeeModal(null)");
     }
     document.getElementById("employeesDeptGroups").innerHTML = html;
   }
@@ -646,7 +665,9 @@
       ? '<span class="role-chip role-chip-pm">PM</span>'
       : "";
     return (
-      '<div class="employee-card clickable" onclick="openEmployeeModal(\'' +
+      '<div class="employee-card clickable" role="button" tabindex="0" aria-label="Open employee ' +
+      app.esc(name) +
+      '" onclick="openEmployeeModal(\'' +
       id +
       "')\">" +
       '<div class="employee-card-top"><div class="employee-avatar">' +
@@ -1382,7 +1403,7 @@
 
     groupsEl.innerHTML =
       html ||
-      '<div class="empty-state">No projects match the current filters.</div>';
+      app.renderEmptyState("No projects match", "Adjust filters or create a new project request.", "Add Project", "openProjectModal(null)");
   }
 
   function renderProjectCard(p) {
@@ -1428,7 +1449,9 @@
         "</div>";
     }
     return (
-      '<div class="project-card clickable" onclick="openProjectModal(\'' +
+      '<div class="project-card clickable" role="button" tabindex="0" aria-label="Open project ' +
+      app.esc(p.name || "Untitled") +
+      '" onclick="openProjectModal(\'' +
       id +
       "')\">" +
       '<div class="employee-card-top"><div class="entity-avatar entity-avatar-project">PRJ</div>' +
@@ -2195,7 +2218,7 @@
 
     groupsEl.innerHTML =
       html ||
-      '<div class="empty-state">No invoices match the current filters.</div>';
+      app.renderEmptyState("No invoices match", "Adjust filters or add a new invoice to continue.", "Add Invoice", "openInvoiceModal(null)");
   }
 
   function renderInvoiceCard(inv) {
@@ -2208,7 +2231,9 @@
     var toggleLabel = inv.paid ? "Mark Unpaid" : "Mark Paid";
     var dept = inv.__department || inv.department || "Unassigned";
     return (
-      '<div class="invoice-card clickable" onclick="openInvoiceModal(\'' +
+      '<div class="invoice-card clickable" role="button" tabindex="0" aria-label="Open invoice for ' +
+      app.esc(inv.client || "Unknown client") +
+      '" onclick="openInvoiceModal(\'' +
       id +
       "')\">" +
       '<div class="employee-card-top"><div class="entity-avatar entity-avatar-invoice">INV</div>' +
@@ -2507,6 +2532,12 @@
     var input = document.getElementById("projSearchFilter");
     if (input) input.value = query || "";
     applyProjectFilters();
+  };
+
+  window.filterFinanceCards = function (query) {
+    var input = document.getElementById("financeClientFilter");
+    if (input) input.value = query || "";
+    applyFinanceFilters();
   };
 
   window.filterUserCards = function (query) {

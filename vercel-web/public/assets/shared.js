@@ -193,6 +193,23 @@ var ShenanigansApp = (function () {
         return false;
     }
 
+    function rememberAuthRedirectReason(status, body) {
+        var message = body && body.error ? String(body.error) : '';
+        var reason = status === 401 ? 'Session expired. Please sign in again.' : '';
+        if (/approval/i.test(message)) {
+            reason = 'Account approval is required before access.';
+        } else if (/permission|access denied/i.test(message)) {
+            reason = 'You do not have access to that area.';
+        } else if (message) {
+            reason = message;
+        }
+        try {
+            sessionStorage.setItem('shenanigans.authNotice', reason);
+        } catch (_err) {
+            /* ignore storage failures */
+        }
+    }
+
     function readApiResponse(response) {
         var status = response ? response.status : 0;
         var contentType = response && response.headers
@@ -240,6 +257,7 @@ var ShenanigansApp = (function () {
                     if (onSuccess) onSuccess(body.data);
                 } else {
                     if (shouldRedirectToAuth(result.status, body)) {
+                        rememberAuthRedirectReason(result.status, body);
                         window.location.href = '/';
                         return;
                     }
@@ -271,6 +289,7 @@ var ShenanigansApp = (function () {
                     if (onSuccess) onSuccess(body.data);
                 } else {
                     if (shouldRedirectToAuth(result.status, body)) {
+                        rememberAuthRedirectReason(result.status, body);
                         window.location.href = '/';
                         return;
                     }
@@ -290,6 +309,7 @@ var ShenanigansApp = (function () {
         if (!toast) return;
         toast.textContent = message;
         toast.className = 'toast visible ' + (type || 'success');
+        toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
         if (toastTimer) {
             clearTimeout(toastTimer);
         }
@@ -300,12 +320,46 @@ var ShenanigansApp = (function () {
     };
     window.showToast = app.showToast;
 
+    app.renderEmptyState = function (title, message, actionLabel, actionName) {
+        var html = '<div class="empty-state empty-state-rich">'
+            + '<div class="empty-state-icon" aria-hidden="true">'
+            + '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M4 5a2 2 0 0 1 2-2h8l6 6v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5zm9 0H6v14h12v-9h-5V5zm-4 8h6v2H9v-2z"/></svg>'
+            + '</div>'
+            + '<div class="empty-state-title">' + app.esc(title || 'Nothing here yet') + '</div>';
+        if (message) {
+            html += '<div class="empty-state-message">' + app.esc(message) + '</div>';
+        }
+        if (actionLabel && actionName) {
+            html += '<button class="btn-secondary btn-small" type="button" onclick="' + app.esc(actionName) + '">'
+                + app.esc(actionLabel) + '</button>';
+        }
+        return html + '</div>';
+    };
+
+    app.setButtonBusy = function (buttonOrId, busy, busyLabel) {
+        var btn = typeof buttonOrId === 'string' ? document.getElementById(buttonOrId) : buttonOrId;
+        if (!btn) return;
+        if (busy) {
+            if (!btn.dataset.idleText) btn.dataset.idleText = btn.textContent;
+            btn.disabled = true;
+            btn.setAttribute('aria-busy', 'true');
+            if (busyLabel) btn.textContent = busyLabel;
+        } else {
+            btn.disabled = false;
+            btn.removeAttribute('aria-busy');
+            if (btn.dataset.idleText) btn.textContent = btn.dataset.idleText;
+        }
+    };
+
     /* ============================================================
        MODAL HELPERS
        ============================================================ */
     app.closeModal = function (id) {
         var overlay = document.getElementById(id);
-        if (overlay) overlay.classList.add('hidden');
+        if (overlay) {
+            overlay.classList.add('hidden');
+            overlay.setAttribute('aria-hidden', 'true');
+        }
     };
     window.closeModal = app.closeModal;
 
@@ -333,6 +387,70 @@ var ShenanigansApp = (function () {
         document.getElementById('confirmModal').classList.remove('hidden');
     };
 
+    function getFocusableElements(container) {
+        if (!container) return [];
+        return Array.prototype.slice.call(container.querySelectorAll(
+            'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )).filter(function (el) {
+            return !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+        });
+    }
+
+    function enhanceModalAccessibility(overlay) {
+        if (!overlay || overlay.dataset.modalEnhanced === '1') return;
+        overlay.dataset.modalEnhanced = '1';
+        overlay.setAttribute('aria-hidden', overlay.classList.contains('hidden') ? 'true' : 'false');
+        var card = overlay.querySelector('.modal-card');
+        if (card) {
+            card.setAttribute('role', 'dialog');
+            card.setAttribute('aria-modal', 'true');
+            if (!card.hasAttribute('tabindex')) card.setAttribute('tabindex', '-1');
+            var title = card.querySelector('.modal-header h3');
+            if (title && title.id) card.setAttribute('aria-labelledby', title.id);
+        }
+        overlay.addEventListener('mousedown', function (event) {
+            if (event.target === overlay) app.closeModal(overlay.id);
+        });
+    }
+
+    function syncModalOpenState(overlay) {
+        if (!overlay) return;
+        enhanceModalAccessibility(overlay);
+        var isOpen = !overlay.classList.contains('hidden');
+        overlay.setAttribute('aria-hidden', isOpen ? 'false' : 'true');
+        if (!isOpen) return;
+        var card = overlay.querySelector('.modal-card');
+        var focusable = getFocusableElements(card);
+        var target = focusable[0] || card;
+        window.setTimeout(function () {
+            if (target && typeof target.focus === 'function') target.focus();
+        }, 0);
+    }
+
+    function initModalAccessibility() {
+        function bindOverlay(overlay) {
+            enhanceModalAccessibility(overlay);
+            syncModalOpenState(overlay);
+            var observer = new MutationObserver(function (mutations) {
+                mutations.forEach(function (mutation) {
+                    if (mutation.attributeName === 'class') syncModalOpenState(overlay);
+                });
+            });
+            observer.observe(overlay, { attributes: true, attributeFilter: ['class'] });
+        }
+        Array.prototype.forEach.call(document.querySelectorAll('.modal-overlay'), bindOverlay);
+        var bodyObserver = new MutationObserver(function (mutations) {
+            mutations.forEach(function (mutation) {
+                Array.prototype.forEach.call(mutation.addedNodes || [], function (node) {
+                    if (!node || node.nodeType !== 1) return;
+                    if (node.classList && node.classList.contains('modal-overlay')) bindOverlay(node);
+                    Array.prototype.forEach.call(node.querySelectorAll ? node.querySelectorAll('.modal-overlay') : [], bindOverlay);
+                });
+            });
+        });
+        bodyObserver.observe(document.body, { childList: true, subtree: true });
+    }
+
     app.showNotice = function (id, message, type) {
         var el = document.getElementById(id);
         if (!el) return;
@@ -349,6 +467,7 @@ var ShenanigansApp = (function () {
             .then(function (body) {
                 var dot = document.getElementById('systemStatusDot');
                 var text = document.getElementById('systemStatusText');
+                var demoBadge = document.getElementById('systemDemoBadge');
                 if (!dot || !text) return;
                 if (body.ok && body.data && body.data.status === 'UP') {
                     dot.style.background = '#10b981';
@@ -359,14 +478,21 @@ var ShenanigansApp = (function () {
                     text.textContent = 'Degraded';
                     text.style.color = '#f59e0b';
                 }
+                if (demoBadge && body && body.data) {
+                    demoBadge.classList.toggle('hidden', !body.data.demo);
+                }
             })
             .catch(function () {
                 var dot = document.getElementById('systemStatusDot');
                 var text = document.getElementById('systemStatusText');
+                var demoBadge = document.getElementById('systemDemoBadge');
                 if (!dot || !text) return;
                 dot.style.background = '#ef4444';
                 text.textContent = 'Unreachable';
                 text.style.color = '#ef4444';
+                if (demoBadge) {
+                    demoBadge.classList.add('hidden');
+                }
             });
     }
 
@@ -471,8 +597,28 @@ var ShenanigansApp = (function () {
 
     document.addEventListener('keydown', function (event) {
         if (event.key === 'Escape') {
+            var openModal = document.querySelector('.modal-overlay:not(.hidden)');
+            if (openModal && openModal.id) {
+                app.closeModal(openModal.id);
+                return;
+            }
             closeSidebarOverlay();
             setNotifDropdownOpen(false);
+        }
+        if (event.key === 'Tab') {
+            var activeModal = document.querySelector('.modal-overlay:not(.hidden) .modal-card');
+            if (!activeModal) return;
+            var focusable = getFocusableElements(activeModal);
+            if (!focusable.length) return;
+            var first = focusable[0];
+            var last = focusable[focusable.length - 1];
+            if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault();
+                last.focus();
+            } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first.focus();
+            }
         }
     });
 
@@ -481,6 +627,14 @@ var ShenanigansApp = (function () {
         if (event.target.closest('.app-sidebar a.menu-btn')) {
             closeSidebarOverlay();
         }
+    });
+
+    document.addEventListener('keydown', function (event) {
+        var target = event.target && event.target.closest ? event.target.closest('.clickable[role="button"], .clickable[tabindex]') : null;
+        if (!target) return;
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        target.click();
     });
 
     /* ============================================================
@@ -670,20 +824,11 @@ var ShenanigansApp = (function () {
             + '</div></div>'
             + '<div class="header-spacer"></div>';
 
-        if (config.showSearch) {
-            html += '<div class="header-search" id="headerSearch">'
-                + '<span class="header-search-icon"><svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg></span>'
-                + '<input type="text" id="headerSearchInput" placeholder="' + (config.searchPlaceholder || 'Search...') + '">'
-                + '</div>';
-        }
-
         html += '<div class="header-actions"><div class="header-toolbar">';
 
         if (config.showAddBtn) {
-            html += '<button class="header-primary-btn" id="headerAddBtn">' + (config.addBtnText || '+ Add') + '</button>';
+            html += '<button class="header-primary-btn" id="headerAddBtn" type="button">' + (config.addBtnText || '+ Add') + '</button>';
         }
-
-        html += '<button class="header-icon-btn header-theme-btn" id="headerThemeBtn" type="button" onclick="toggleThemeMode()"></button>';
 
         // Notification bell
         html += '<div class="header-notif-wrap" id="headerNotifWrap">'
@@ -699,15 +844,12 @@ var ShenanigansApp = (function () {
         html += '<div class="header-user">'
             + '<div class="header-user-info">'
             + '<div class="welcome-text" id="headerWelcome">Welcome</div>'
-            + '<div class="email-text" id="headerEmail"></div>'
             + '</div>'
             + '<div class="header-avatar-wrap">'
             + '<div class="header-avatar" id="headerAvatar">?</div>'
-            + '<div class="role-badge-small" id="headerRole">User</div>'
             + '</div>'
-            + '<button class="btn-logout" onclick="doLogout()" aria-label="Logout">'
+            + '<button class="btn-logout" onclick="doLogout()" aria-label="Logout" title="Logout">'
             + '<span class="btn-logout-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M10 17v-3H3v-4h7V7l5 5-5 5zm7-12h-5v2h5v10h-5v2h5c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2z"/></svg></span>'
-            + '<span class="btn-logout-label">Logout</span>'
             + '</button>'
             + '</div>'
             + '</div>';
@@ -717,7 +859,8 @@ var ShenanigansApp = (function () {
 
     function menuBtn(url, page, iconName, label, activePage) {
         var isActive = page === activePage;
-        return '<a href="' + url + '" class="menu-btn' + (isActive ? ' active' : '') + '" data-page="' + page + '">'
+        return '<a href="' + url + '" class="menu-btn' + (isActive ? ' active' : '') + '" data-page="' + page + '"'
+            + ' aria-label="' + app.esc(label) + '" title="' + app.esc(label) + '"' + (isActive ? ' aria-current="page"' : '') + '>'
             + svgIcon(iconName)
             + '<span class="menu-btn-text">' + label + '</span></a>';
     }
@@ -786,6 +929,7 @@ var ShenanigansApp = (function () {
             + '<div class="title">System Status</div>'
             + '<div class="status-row"><div class="status-dot" id="systemStatusDot"></div>'
             + '<span class="status-text" id="systemStatusText">Checking...</span></div>'
+            + '<div class="system-demo hidden" id="systemDemoBadge">Demo data enabled</div>'
             + '<button class="sidebar-theme-btn" id="sidebarThemeBtn" type="button" onclick="toggleThemeMode()"></button>'
             + '</div>';
     }
@@ -837,7 +981,7 @@ var ShenanigansApp = (function () {
                     + '<p style="margin-bottom:12px;color:var(--ink-sub)">Your department is not set. Please enter it to continue.</p>'
                     + '<div class="modal-field"><label>Department *</label>'
                     + '<select id="deptPromptInput">' + app.deptOptions('') + '</select></div>'
-                    + '<div class="modal-notice" id="deptPromptNotice"></div>'
+                    + '<div class="modal-notice" id="deptPromptNotice" aria-live="polite"></div>'
                     + '</div>'
                     + '<div class="modal-footer">'
                     + '<button class="btn-modal-save" id="deptPromptSaveBtn" onclick="saveDeptPrompt()">Save Department</button>'
@@ -889,7 +1033,7 @@ var ShenanigansApp = (function () {
                 + '<input type="hidden" id="quickDeptEmpId">'
                 + '<div class="modal-field"><label>Department *</label>'
                 + '<select id="quickDeptInput">' + app.deptOptions('') + '</select></div>'
-                + '<div class="modal-notice" id="quickDeptNotice"></div>'
+                + '<div class="modal-notice" id="quickDeptNotice" aria-live="polite"></div>'
                 + '</div>'
                 + '<div class="modal-footer">'
                 + '<button class="btn-modal-cancel" onclick="closeModal(\'quickDeptModal\')">Cancel</button>'
@@ -933,18 +1077,46 @@ var ShenanigansApp = (function () {
     /* ============================================================
        AUTH CHECK
        ============================================================ */
-    function checkAuth(callback) {
+    function checkAuth(callback, config) {
         fetch('/api/auth/session', { credentials: 'same-origin' })
             .then(function (r) { return r.json(); })
             .then(function (body) {
                 if (!body.ok || !body.data || !body.data.authenticated) {
+                    try {
+                        if (body && body.data && body.data.needsApproval) {
+                            sessionStorage.setItem('shenanigans.authNotice', body.data.message || 'Account approval is required before access.');
+                        }
+                    } catch (_err) {
+                        /* ignore storage failures */
+                    }
                     window.location.href = '/';
                     return;
                 }
+                app.demoMode = !!(body.data && body.data.demo);
                 app.currentUser = body.data.user;
+                var role = app.normalizeRole(app.currentUser && app.currentUser.role);
+                var sidebar = String((config && config.sidebar) || '').trim();
+                if (!isAllowedSidebarForRole(sidebar, role)) {
+                    window.location.href = expectedPathForRole(role);
+                    return;
+                }
                 callback();
             })
             .catch(function () { window.location.href = '/'; });
+    }
+
+    function expectedPathForRole(role) {
+        if (role === 'MANAGING_DIRECTOR') return '/app';
+        if (role === 'PROJECT_MANAGER') return '/pm-workspace';
+        if (role === 'EMPLOYEE') return '/workspace';
+        return '/';
+    }
+
+    function isAllowedSidebarForRole(sidebar, role) {
+        if (sidebar === 'admin') return role === 'MANAGING_DIRECTOR';
+        if (sidebar === 'pm') return role === 'PROJECT_MANAGER';
+        if (sidebar === 'employee') return role === 'EMPLOYEE';
+        return true;
     }
 
     function applyUserInfo(sidebarType) {
@@ -960,6 +1132,8 @@ var ShenanigansApp = (function () {
         if (el) el.textContent = app.initials(name);
         el = document.getElementById('headerRole');
         if (el) el.textContent = app.formatRole(app.currentUser.role);
+        el = document.getElementById('headerDemoBadge');
+        if (el) el.classList.toggle('hidden', !app.demoMode);
 
         if (sidebarType === 'admin' && !app.isMD()) {
             var finBtn = document.querySelector('[data-page="finance"]');
@@ -999,11 +1173,12 @@ var ShenanigansApp = (function () {
             document.body.insertAdjacentHTML('beforeend', buildConfirmModalHTML());
         }
         if (!document.getElementById('toast')) {
-            document.body.insertAdjacentHTML('beforeend', '<div class="toast" id="toast"></div>');
+            document.body.insertAdjacentHTML('beforeend', '<div class="toast" id="toast" role="status" aria-live="polite"></div>');
         }
 
         ensureSidebarBackdrop();
         ensureSkipLink();
+        initModalAccessibility();
         app.syncThemeControls();
 
         restoreSidebar();
@@ -1015,7 +1190,7 @@ var ShenanigansApp = (function () {
                 checkDepartment();
             }
             if (config.onReady) config.onReady();
-        });
+        }, config);
     };
 
     window.addEventListener('storage', function (event) {

@@ -3,6 +3,7 @@ const { requireSession } = require("../../../lib/session");
 const { withSecurity } = require("../../../lib/security");
 const { getActorContext, isManagingDirector } = require("../../../lib/access");
 const { isValidDocId } = require("../../../lib/sanitize");
+const { isDemoMode, list, create, update, remove } = require("../../../lib/demo");
 
 const COLLECTION = "invoices";
 
@@ -11,6 +12,10 @@ module.exports = withSecurity(async function handler(req, res) {
   if (!session) return;
 
   const actor = await getActorContext(session);
+  if (isDemoMode()) {
+    return handleDemoInvoices(req, res, actor);
+  }
+
   if (!isManagingDirector(actor)) {
     return res.status(403).json({
       ok: false,
@@ -118,3 +123,75 @@ module.exports = withSecurity(async function handler(req, res) {
       return res.status(405).json({ ok: false, error: "Method not allowed." });
   }
 }, { maxRequests: 30 });
+
+function handleDemoInvoices(req, res, actor) {
+  if (!isManagingDirector(actor)) {
+    return res.status(403).json({
+      ok: false,
+      error: "Finance data is restricted to Managing Directors.",
+    });
+  }
+
+  const method = req.method;
+  const segments = (req.url || "").split("/").filter(Boolean);
+  const entityId = segments.length >= 4
+    ? decodeURIComponent(segments[3].split("?")[0])
+    : null;
+
+  if (method === "GET") {
+    return res.status(200).json({ ok: true, data: list("invoices") });
+  }
+
+  if (method === "POST") {
+    const body = req.body || {};
+    if (!body.client) {
+      return res.status(400).json({ ok: false, error: "Client name is required." });
+    }
+    const amount = Number(body.amount || 0);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return res.status(400).json({ ok: false, error: "Amount must be a positive number." });
+    }
+    const record = create("invoices", {
+      ...body,
+      amount,
+      paid: !!body.paid,
+      issuedAt: body.issuedAt || Date.now(),
+    });
+    return res.status(201).json({ ok: true, data: record });
+  }
+
+  if (method === "PUT") {
+    if (!entityId) {
+      return res.status(400).json({ ok: false, error: "Invoice ID is required in path." });
+    }
+    const body = { ...(req.body || {}) };
+    delete body.id;
+    if (Object.prototype.hasOwnProperty.call(body, "amount")) {
+      const amount = Number(body.amount);
+      if (!Number.isFinite(amount) || amount <= 0) {
+        return res.status(400).json({ ok: false, error: "Amount must be a positive number." });
+      }
+      body.amount = amount;
+    }
+    body.updatedAt = Date.now();
+    const updated = update("invoices", entityId, body);
+    if (!updated) {
+      return res.status(404).json({ ok: false, error: "Invoice not found." });
+    }
+    return res.status(200).json({ ok: true, data: updated });
+  }
+
+  if (method === "DELETE") {
+    if (!entityId) {
+      return res.status(400).json({ ok: false, error: "Invoice ID is required in path." });
+    }
+    const ok = remove("invoices", entityId);
+    if (!ok) {
+      return res.status(404).json({ ok: false, error: "Invoice not found." });
+    }
+    return res.status(200).json({ ok: true });
+  }
+
+  res.setHeader("Allow", "GET, POST, PUT, DELETE");
+  return res.status(405).json({ ok: false, error: "Method not allowed." });
+}

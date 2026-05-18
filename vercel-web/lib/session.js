@@ -1,4 +1,11 @@
 const crypto = require("crypto");
+const {
+    isDemoMode,
+    getDemoSessionId,
+    getDemoRoleFromSessionId,
+    isValidDemoSessionId,
+    buildDemoUser,
+} = require("./demo");
 
 /**
  * In-memory session store (Vercel serverless functions are stateless, so we use
@@ -11,6 +18,9 @@ const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 const COOKIE_NAME = "SHENANIGANS_SESSION";
 
 async function createSession(user, idToken, refreshToken) {
+    if (isDemoMode()) {
+        return getDemoSessionId(user && user.role);
+    }
     const sessionId = crypto.randomUUID();
     const now = Date.now();
     await db.collection(SESSION_COLLECTION).doc(sessionId).set({
@@ -24,6 +34,13 @@ async function createSession(user, idToken, refreshToken) {
 }
 
 async function findSession(sessionId) {
+    if (isDemoMode()) {
+        if (!sessionId || !isValidDemoSessionId(sessionId)) return null;
+        return {
+            user: buildDemoUser(getDemoRoleFromSessionId(sessionId)),
+            demo: true,
+        };
+    }
     if (!sessionId) return null;
     const doc = await db.collection(SESSION_COLLECTION).doc(sessionId).get();
     if (!doc.exists) return null;
@@ -36,6 +53,7 @@ async function findSession(sessionId) {
 }
 
 async function invalidateSession(sessionId) {
+    if (isDemoMode()) return;
     if (!sessionId) return;
     await db.collection(SESSION_COLLECTION).doc(sessionId).delete();
 }
@@ -67,12 +85,36 @@ function clearSessionCookie(res) {
     );
 }
 
+function hasApprovedAccess(user) {
+    const role = String((user && user.role) || "").trim().toUpperCase().replace(/\s+/g, "_");
+    if (role === "MANAGING_DIRECTOR") return true;
+    if (user && user.mdApproved !== true) return false;
+    if (role === "EMPLOYEE" && user.pmApproved !== true) return false;
+    return true;
+}
+
 async function requireSession(req, res) {
     const sessionId = parseCookie(req.headers.cookie);
+    if (isDemoMode()) {
+        if (!sessionId || !isValidDemoSessionId(sessionId)) {
+            clearSessionCookie(res);
+            res.status(401).json({ ok: false, error: "Authentication required." });
+            return null;
+        }
+        return {
+            user: buildDemoUser(getDemoRoleFromSessionId(sessionId)),
+            demo: true,
+        };
+    }
     const session = await findSession(sessionId);
     if (!session) {
         clearSessionCookie(res);
         res.status(401).json({ ok: false, error: "Authentication required." });
+        return null;
+    }
+    if (!hasApprovedAccess(session.user || {})) {
+        clearSessionCookie(res);
+        res.status(403).json({ ok: false, error: "Account approval is required before access." });
         return null;
     }
     return session;
@@ -86,5 +128,6 @@ module.exports = {
     setSessionCookie,
     clearSessionCookie,
     requireSession,
+    hasApprovedAccess,
     COOKIE_NAME,
 };

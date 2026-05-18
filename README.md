@@ -11,6 +11,7 @@ The project currently ships as a web application with serverless APIs under `ver
   - Project Manager: `/pm-workspace`
   - Employee: `/workspace`
 - Firebase-backed authentication and data storage
+- Demo mode for Firebase-free local app testing across Managing Director, Project Manager, and Employee roles
 - Serverless API layer with security middleware, rate limiting, and request sanitization
 - Project approval and automatic lifecycle status management
 
@@ -103,6 +104,7 @@ shenanigans/
 ### Auth
 
 - `POST /api/auth/login`
+- `POST /api/auth/demo`
 - `POST /api/auth/register`
 - `POST /api/auth/logout`
 - `GET /api/auth/session`
@@ -159,8 +161,11 @@ Set these for local `vercel dev` and production Vercel project settings:
 
 - `FIREBASE_API_KEY`
 - `FIREBASE_SERVICE_ACCOUNT_JSON`
+- `DEMO_MODE` (optional: `true` to force demo mode, `false` with Firebase credentials for production-like mode)
 
 `FIREBASE_SERVICE_ACCOUNT_JSON` must be the full service-account JSON string. Newline sequences in `private_key` can be escaped (`\\n`), and are normalized by the app.
+
+When Firebase service-account credentials are absent, the app defaults to demo mode so local UI and API flows can be tested without cloud setup.
 
 ## Local Development
 
@@ -183,6 +188,14 @@ vercel dev
 
 - Login page: `http://localhost:3000/`
 - Health check: `http://localhost:3000/api/health`
+
+5. Optional demo smoke check, with `vercel dev` already running:
+
+```bash
+npm run demo:smoke
+```
+
+Set `BASE_URL=https://your-preview-url` to run the same check against a deployed preview.
 
 ## Deployment
 
@@ -367,6 +380,7 @@ Response (`200`):
 
 - The repository contains legacy scaffolding under `src/`, but active runtime code is currently in `vercel-web/`.
 - For contributor updates, prioritize keeping this README aligned with API behavior and role workflows whenever lifecycle or approval logic changes.
+- See `PROJECT_READINESS.md` for the curated agent/skill map for this repo.
 
 ## Contributing
 

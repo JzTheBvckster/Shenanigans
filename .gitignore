@@ -10,5 +10,10 @@ target
 logs
 .vscode
 RUNNING_PID
+vercel-web/vercel-dev*.log
 .dockerignore
 start.sh
+awesome-copilot
+agents
+skills
+PROJECT_READINESS.md

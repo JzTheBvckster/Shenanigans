@@ -921,7 +921,9 @@
       t.dueDate < Date.now() &&
       (t.status || "").toUpperCase() !== "COMPLETED";
     return (
-      '<div class="task-card clickable" onclick="openTaskModal(\'' +
+      '<div class="task-card clickable" role="button" tabindex="0" aria-label="Open task ' +
+      app.esc(t.title || "Untitled") +
+      '" onclick="openTaskModal(\'' +
       id +
       "')\">" +
       '<div class="task-card-header"><span class="task-card-title">' +
@@ -1635,7 +1637,9 @@
           var teamCount = (p.teamMemberIds || []).length;
           var pid = app.esc(p.id || "");
           html +=
-            '<div class="emp-project-item clickable" onclick="openPMProjectDetail(\'' +
+            '<div class="emp-project-item clickable" role="button" tabindex="0" aria-label="Open project ' +
+            app.esc(p.name || "Untitled") +
+            '" onclick="openPMProjectDetail(\'' +
             pid +
             "')\">" +
             '<div class="emp-project-header"><span class="emp-project-name">' +

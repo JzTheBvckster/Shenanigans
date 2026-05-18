@@ -1,8 +1,9 @@
 const { db } = require("../../lib/firebase");
 const restAuth = require("../../lib/firebase-rest-auth");
+const { isDemoMode } = require("../../lib/demo");
 const {
-    createSession,
     setSessionCookie,
+    createSession,
 } = require("../../lib/session");
 const { withSecurity } = require("../../lib/security");
 
@@ -15,6 +16,17 @@ module.exports = withSecurity(async function handler(req, res) {
     if (req.method !== "POST") {
         res.setHeader("Allow", "POST");
         return res.status(405).json({ ok: false, error: "Method not allowed." });
+    }
+
+    if (isDemoMode()) {
+        return res.status(409).json({
+            ok: false,
+            error: "Demo mode is active. Choose a demo role to enter the app.",
+            data: {
+                demo: true,
+                useDemoAccess: true,
+            },
+        });
     }
 
     const { email, password } = req.body || {};

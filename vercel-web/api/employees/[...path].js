@@ -9,6 +9,7 @@ const {
   isEmployee,
 } = require("../../lib/access");
 const { isValidDocId } = require("../../lib/sanitize");
+const { isDemoMode, list, create, update, remove } = require("../../lib/demo");
 
 const COLLECTION = "employees";
 
@@ -18,6 +19,9 @@ module.exports = withSecurity(
     if (!session) return;
 
     const actor = await getActorContext(session);
+    if (isDemoMode()) {
+      return handleDemoEmployees(req, res, actor);
+    }
 
     if (isEmployee(actor) && req.method !== "GET") {
       return res
@@ -549,6 +553,135 @@ module.exports = withSecurity(
   },
   { maxRequests: 30 },
 );
+
+function handleDemoEmployees(req, res, actor) {
+  const method = req.method;
+  const segments = (req.url || "").split("/").filter(Boolean);
+  const entityId =
+    segments.length >= 3
+      ? decodeURIComponent(segments[2].split("?")[0])
+      : null;
+
+  const query = req.query || {};
+  if (!Object.keys(query).length) {
+    try {
+      const urlObj = new URL(
+        req.url || "",
+        `http://${req.headers.host || "localhost"}`,
+      );
+      for (const [k, v] of urlObj.searchParams) query[k] = v;
+    } catch (_) {
+      /* ignore parse errors */
+    }
+  }
+
+  if (method === "GET") {
+    if (query.pendingUsers === "true") {
+      if (!isManagingDirector(actor) && !isProjectManager(actor)) {
+        return res.status(403).json({ ok: false, error: "Access denied." });
+      }
+      return res.status(200).json({ ok: true, data: [] });
+    }
+    if (query.allUsers === "true") {
+      if (!isManagingDirector(actor)) {
+        return res.status(403).json({ ok: false, error: "Access denied." });
+      }
+      return res.status(200).json({ ok: true, data: list("users") });
+    }
+    if (query.projectManagers === "true") {
+      if (isEmployee(actor)) {
+        return res.status(403).json({ ok: false, error: "Access denied." });
+      }
+      const users = list("users").filter(
+        (u) => String(u.role || "").toUpperCase() === "PROJECT_MANAGER",
+      );
+      const visibleUsers = isManagingDirector(actor)
+        ? users
+        : users.filter((u) => canAccessDepartment(actor, u.department));
+      return res.status(200).json({ ok: true, data: visibleUsers });
+    }
+    let employees = list("employees");
+    if (!isManagingDirector(actor)) {
+      employees = employees.filter((employee) =>
+        canAccessDepartment(actor, employee.department),
+      );
+    }
+    return res.status(200).json({ ok: true, data: employees });
+  }
+
+  if (method === "POST") {
+    if (!isManagingDirector(actor)) {
+      return res.status(403).json({
+        ok: false,
+        error: "Only Managing Directors can create employees.",
+      });
+    }
+    const body = req.body || {};
+    const name = String(body.firstName || body.fullName || "").trim();
+    if (!name) {
+      return res
+        .status(400)
+        .json({ ok: false, error: "Employee name is required." });
+    }
+    const now = Date.now();
+    const record = create("employees", {
+      ...body,
+      createdAt: now,
+      updatedAt: now,
+      status: body.status || "ACTIVE",
+    });
+    return res.status(201).json({ ok: true, data: record });
+  }
+
+  if (method === "PUT") {
+    if (!isManagingDirector(actor)) {
+      return res.status(403).json({
+        ok: false,
+        error: "Only Managing Directors can update employees.",
+      });
+    }
+    const targetId = entityId || (req.body && req.body.id) || "";
+    if (!targetId) {
+      return res
+        .status(400)
+        .json({ ok: false, error: "Employee ID is required." });
+    }
+    const body = { ...(req.body || {}) };
+    delete body.id;
+    body.updatedAt = Date.now();
+    const updated = update("employees", targetId, body);
+    if (!updated) {
+      return res
+        .status(404)
+        .json({ ok: false, error: "Employee not found." });
+    }
+    return res.status(200).json({ ok: true, data: updated });
+  }
+
+  if (method === "DELETE") {
+    if (!entityId) {
+      return res
+        .status(400)
+        .json({ ok: false, error: "Employee ID is required." });
+    }
+    if (!isManagingDirector(actor)) {
+      return res.status(403).json({
+        ok: false,
+        error: "Only Managing Directors can delete employees.",
+      });
+    }
+    const ok = remove("employees", entityId);
+    if (!ok) {
+      return res
+        .status(404)
+        .json({ ok: false, error: "Employee not found." });
+    }
+    return res.status(200).json({ ok: true });
+  }
+
+  res.setHeader("Allow", "GET, POST, PUT, DELETE");
+  return res.status(405).json({ ok: false, error: "Method not allowed." });
+}
 
 async function writeApprovalAuditLog({
   action,

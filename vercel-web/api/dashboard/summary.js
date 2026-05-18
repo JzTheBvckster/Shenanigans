@@ -1,6 +1,7 @@
 const { db } = require("../../lib/firebase");
 const { requireSession } = require("../../lib/session");
 const { withSecurity } = require("../../lib/security");
+const { isDemoMode, list } = require("../../lib/demo");
 const {
   getActorContext,
   canAccessDepartment,
@@ -18,6 +19,38 @@ module.exports = withSecurity(
     const session = await requireSession(req, res);
     if (!session) return;
     const actor = await getActorContext(session);
+
+    if (isDemoMode()) {
+      const projects = list("projects");
+      const employees = list("employees");
+      const invoices = list("invoices");
+      const activeProjects = projects.filter(
+        (p) => p.status === "IN_PROGRESS" || p.status === "PLANNING",
+      ).length;
+      const overdueProjects = projects.filter((p) => p.overdue === true)
+        .length;
+      const openInvoices = invoices.filter((inv) => !inv.paid).length;
+      const totalRevenue = invoices.reduce(
+        (sum, inv) => sum + Number(inv.amount || 0),
+        0,
+      );
+      const paidRevenue = invoices
+        .filter((inv) => inv.paid)
+        .reduce((sum, inv) => sum + Number(inv.amount || 0), 0);
+
+      return res.status(200).json({
+        ok: true,
+        data: {
+          activeProjects,
+          totalProjects: projects.length,
+          totalEmployees: employees.length,
+          openInvoices,
+          overdueProjects,
+          totalRevenue,
+          paidRevenue,
+        },
+      });
+    }
 
     const [projectsSnap, employeesSnap, invoicesSnap] = await Promise.all([
       db.collection("projects").get(),

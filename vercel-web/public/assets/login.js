@@ -59,6 +59,7 @@
 
     // Check if already authenticated
     checkSession();
+    syncDemoAvailability();
 
     // Toggle form navigation
     var showRegisterLink = document.getElementById('showRegisterLink');
@@ -130,7 +131,8 @@
     }
 
     function clearAllNotices() {
-        ['loginNotice', 'registerNotice', 'forgotNotice'].forEach(function (id) {
+        clearFieldErrors();
+        ['loginNotice', 'registerNotice', 'forgotNotice', 'demoNotice'].forEach(function (id) {
             var el = document.getElementById(id);
             if (el) { el.textContent = ''; el.className = 'auth-notice'; }
         });
@@ -143,6 +145,52 @@
         el.className = 'auth-notice visible ' + type;
     }
 
+    function readApiResponse(response) {
+        var status = response ? response.status : 0;
+        var contentType = response && response.headers ? String(response.headers.get('content-type') || '').toLowerCase() : '';
+        if (contentType.indexOf('application/json') !== -1) {
+            return response.json()
+                .then(function (body) { return { status: status, body: body || {} }; })
+                .catch(function () { return { status: status, body: { ok: false, error: 'Invalid server response.' } }; });
+        }
+        return response.text()
+            .then(function (text) {
+                return { status: status, body: { ok: response && response.ok, error: text && text.trim() ? text.trim() : 'Unexpected server response.' } };
+            })
+            .catch(function () { return { status: status, body: { ok: false, error: 'Unexpected server response.' } }; });
+    }
+
+    function setFieldError(inputId, message) {
+        var input = document.getElementById(inputId);
+        var error = document.getElementById(inputId + 'Error');
+        if (input) {
+            input.setAttribute('aria-invalid', message ? 'true' : 'false');
+            if (error) input.setAttribute('aria-describedby', error.id);
+        }
+        if (error) {
+            error.textContent = message || '';
+            error.classList.toggle('visible', !!message);
+        }
+        return !message;
+    }
+
+    function clearFieldErrors() {
+        ['loginEmail', 'loginPassword', 'regName', 'regEmail', 'regPassword', 'regRole', 'regDepartment', 'forgotEmail'].forEach(function (id) {
+            setFieldError(id, '');
+        });
+    }
+
+    function consumeAuthRedirectNotice() {
+        var message = '';
+        try {
+            message = sessionStorage.getItem('shenanigans.authNotice') || '';
+            sessionStorage.removeItem('shenanigans.authNotice');
+        } catch (_err) {
+            message = '';
+        }
+        if (message) showNotice('loginNotice', message, /approval|access/i.test(message) ? 'warn' : 'error');
+    }
+
     function setSpinner(id, visible) {
         var el = document.getElementById(id);
         if (el) el.classList.toggle('visible', visible);
@@ -153,12 +201,27 @@
         if (btn) btn.disabled = disabled;
     }
 
+    function syncDemoAvailability() {
+        var card = document.getElementById('demoCard');
+        if (!card) return;
+        fetch('/api/health', { credentials: 'same-origin' })
+            .then(function (r) { return r.json(); })
+            .then(function (body) {
+                var enabled = !!(body && body.ok && body.data && body.data.demo);
+                card.classList.toggle('hidden', !enabled);
+            })
+            .catch(function () {
+                card.classList.add('hidden');
+            });
+    }
+
     function syncDepartmentRequirement() {
         var roleEl = document.getElementById('regRole');
         var deptEl = document.getElementById('regDepartment');
         if (!roleEl || !deptEl) return;
         var needsDepartment = !!roleEl.value;
         deptEl.disabled = !needsDepartment;
+        deptEl.setAttribute('aria-disabled', needsDepartment ? 'false' : 'true');
         if (!needsDepartment) deptEl.value = '';
     }
 
@@ -169,9 +232,13 @@
             .then(function (body) {
                 if (body.ok && body.data && body.data.authenticated) {
                     window.location.href = body.data.redirect || '/app';
+                } else if (body.ok && body.data && body.data.needsApproval) {
+                    showNotice('loginNotice', body.data.message || 'Account approval is required before access.', 'warn');
+                } else {
+                    consumeAuthRedirectNotice();
                 }
             })
-            .catch(function () { /* not authenticated, stay on login */ });
+            .catch(function () { consumeAuthRedirectNotice(); });
     }
 
     // ---- Login ----
@@ -182,10 +249,10 @@
         var loginBtn = document.getElementById('loginBtn');
         if (loginBtn && loginBtn.disabled) return;
 
-        if (!email) { showNotice('loginNotice', 'Please enter your email address.', 'error'); return; }
-        if (!EMAIL_RE.test(email)) { showNotice('loginNotice', 'Please enter a valid email address.', 'error'); return; }
-        if (!password) { showNotice('loginNotice', 'Please enter your password.', 'error'); return; }
-        if (password.length < 8 || password.length > 128) { showNotice('loginNotice', 'Password must be between 8 and 128 characters.', 'error'); return; }
+        var loginValid = true;
+        loginValid = setFieldError('loginEmail', !email ? 'Email is required.' : !EMAIL_RE.test(email) ? 'Enter a valid email address.' : '') && loginValid;
+        loginValid = setFieldError('loginPassword', !password ? 'Password is required.' : password.length < 8 || password.length > 128 ? 'Use 8 to 128 characters.' : '') && loginValid;
+        if (!loginValid) { showNotice('loginNotice', 'Check the highlighted fields.', 'error'); return; }
 
         setSpinner('loginSpinner', true);
         setButtonDisabled('loginBtn', true);
@@ -196,8 +263,9 @@
             credentials: 'same-origin',
             body: JSON.stringify({ email: email, password: password })
         })
-            .then(function (r) { return r.json(); })
-            .then(function (body) {
+            .then(readApiResponse)
+            .then(function (result) {
+                var body = result.body || {};
                 setSpinner('loginSpinner', false);
                 setButtonDisabled('loginBtn', false);
 
@@ -205,7 +273,7 @@
                     showNotice('loginNotice', 'Login successful! Redirecting...', 'success');
                     setTimeout(function () { window.location.href = body.data.redirect || '/app'; }, 400);
                 } else {
-                    showNotice('loginNotice', body.error || 'Login failed.', 'error');
+                    showNotice('loginNotice', body.error || 'Login failed.', body.data && body.data.useDemoAccess ? 'warn' : 'error');
                 }
             })
             .catch(function (err) {
@@ -226,20 +294,13 @@
         var registerBtn = document.getElementById('registerBtn');
         if (registerBtn && registerBtn.disabled) return;
 
-        if (!name) { showNotice('registerNotice', 'Please enter your full name.', 'error'); return; }
-        if (name.length < 2 || name.length > 100) { showNotice('registerNotice', 'Name must be between 2 and 100 characters.', 'error'); return; }
-        if (!email) { showNotice('registerNotice', 'Please enter your email address.', 'error'); return; }
-        if (!EMAIL_RE.test(email)) { showNotice('registerNotice', 'Please enter a valid email address.', 'error'); return; }
-        if (!password || password.length < 8 || password.length > 128) { showNotice('registerNotice', 'Password must be between 8 and 128 characters.', 'error'); return; }
-        if (!role) { showNotice('registerNotice', 'Please select a role.', 'error'); return; }
-        if (role !== 'Employee' && role !== 'Project Manager') {
-            showNotice('registerNotice', 'Invalid role selected.', 'error');
-            return;
-        }
-        if (!department) {
-            showNotice('registerNotice', 'Please select a department.', 'error');
-            return;
-        }
+        var registerValid = true;
+        registerValid = setFieldError('regName', !name ? 'Full name is required.' : name.length < 2 || name.length > 100 ? 'Use 2 to 100 characters.' : '') && registerValid;
+        registerValid = setFieldError('regEmail', !email ? 'Email is required.' : !EMAIL_RE.test(email) ? 'Enter a valid email address.' : '') && registerValid;
+        registerValid = setFieldError('regPassword', !password || password.length < 8 || password.length > 128 ? 'Use 8 to 128 characters.' : '') && registerValid;
+        registerValid = setFieldError('regRole', !role ? 'Choose a role.' : role !== 'Employee' && role !== 'Project Manager' ? 'Choose Employee or Project Manager.' : '') && registerValid;
+        registerValid = setFieldError('regDepartment', !department ? 'Choose a department.' : '') && registerValid;
+        if (!registerValid) { showNotice('registerNotice', 'Check the highlighted fields.', 'error'); return; }
 
         setSpinner('registerSpinner', true);
         setButtonDisabled('registerBtn', true);
@@ -250,20 +311,22 @@
             credentials: 'same-origin',
             body: JSON.stringify({ displayName: name, email: email, password: password, role: role, department: department })
         })
-            .then(function (r) { return r.json(); })
-            .then(function (body) {
+            .then(readApiResponse)
+            .then(function (result) {
+                var body = result.body || {};
                 setSpinner('registerSpinner', false);
                 setButtonDisabled('registerBtn', false);
 
                 if (body.ok) {
                     if (body.data.pendingApproval) {
                         showNotice('registerNotice', body.data.message || 'Registration submitted. Awaiting approval.', 'warn');
+                        setButtonDisabled('registerBtn', true);
                     } else {
                         showNotice('registerNotice', 'Account created! Redirecting...', 'success');
                         setTimeout(function () { window.location.href = body.data.redirect || '/app'; }, 400);
                     }
                 } else {
-                    showNotice('registerNotice', body.error || 'Registration failed.', 'error');
+                    showNotice('registerNotice', body.error || 'Registration failed.', body.data && body.data.useDemoAccess ? 'warn' : 'error');
                 }
             })
             .catch(function () {
@@ -273,14 +336,52 @@
             });
     };
 
+    // ---- Demo ----
+    window.doDemoLogin = function (role) {
+        clearAllNotices();
+        role = role || 'MANAGING_DIRECTOR';
+        setSpinner('demoSpinner', true);
+        ['demoMdBtn', 'demoPmBtn', 'demoEmployeeBtn'].forEach(function (id) {
+            setButtonDisabled(id, true);
+        });
+
+        fetch('/api/auth/demo', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ role: role })
+        })
+            .then(readApiResponse)
+            .then(function (result) {
+                var body = result.body || {};
+                setSpinner('demoSpinner', false);
+                ['demoMdBtn', 'demoPmBtn', 'demoEmployeeBtn'].forEach(function (id) {
+                    setButtonDisabled(id, false);
+                });
+                if (body.ok) {
+                    showNotice('demoNotice', 'Demo workspace ready. Redirecting...', 'success');
+                    setTimeout(function () { window.location.href = body.data.redirect || '/app'; }, 400);
+                } else {
+                    showNotice('demoNotice', body.error || 'Demo login failed.', 'error');
+                }
+            })
+            .catch(function () {
+                setSpinner('demoSpinner', false);
+                ['demoMdBtn', 'demoPmBtn', 'demoEmployeeBtn'].forEach(function (id) {
+                    setButtonDisabled(id, false);
+                });
+                showNotice('demoNotice', 'Network error. Please try again.', 'error');
+            });
+    };
+
     // ---- Forgot Password ----
     window.doForgotPassword = function () {
         clearAllNotices();
         var email = document.getElementById('forgotEmail').value.trim();
         var forgotBtn = document.getElementById('forgotBtn');
         if (forgotBtn && forgotBtn.disabled) return;
-        if (!email) { showNotice('forgotNotice', 'Please enter your email address.', 'error'); return; }
-        if (!EMAIL_RE.test(email)) { showNotice('forgotNotice', 'Please enter a valid email address.', 'error'); return; }
+        var forgotValid = setFieldError('forgotEmail', !email ? 'Email is required.' : !EMAIL_RE.test(email) ? 'Enter a valid email address.' : '');
+        if (!forgotValid) { showNotice('forgotNotice', 'Check the highlighted field.', 'error'); return; }
 
         setSpinner('forgotSpinner', true);
         setButtonDisabled('forgotBtn', true);
@@ -291,8 +392,9 @@
             credentials: 'same-origin',
             body: JSON.stringify({ email: email })
         })
-            .then(function (r) { return r.json(); })
-            .then(function (body) {
+            .then(readApiResponse)
+            .then(function (result) {
+                var body = result.body || {};
                 setSpinner('forgotSpinner', false);
                 setButtonDisabled('forgotBtn', false);
                 if (body.ok) {

@@ -11,6 +11,15 @@ const {
 } = require("../../lib/access");
 const { isValidDocId } = require("../../lib/sanitize");
 const { deriveProjectLifecycle } = require("../../lib/project-lifecycle");
+const {
+  isDemoMode,
+  list,
+  get,
+  create,
+  update,
+  remove,
+  buildDemoUser,
+} = require("../../lib/demo");
 
 /**
  * Consolidated workspace API handler.
@@ -22,11 +31,14 @@ module.exports = withSecurity(
     if (!session) return;
     const actor = await getActorContext(session);
 
+    if (isDemoMode()) {
+      return handleDemoWorkspace(req, res, session, actor);
+    }
     // Parse the resource from the URL path
     const url = req.url || "";
     const match = url.match(/\/api\/workspace\/([^?/]+)/);
     const resource = match ? match[1] : "";
-
+    
     switch (resource) {
       case "timesheets":
         return handleTimesheets(req, res, session, actor);
@@ -1050,6 +1062,124 @@ async function handleTimesheets(req, res, session, actor) {
       res.setHeader("Allow", "GET, POST, DELETE");
       return res.status(405).json({ ok: false, error: "Method not allowed." });
   }
+}
+
+function handleDemoWorkspace(req, res, session, actor) {
+  const url = req.url || "";
+  const match = url.match(/\/api\/workspace\/([^?/]+)/);
+  const resource = match ? match[1] : "";
+  const collectionMap = {
+    timesheets: "timesheets",
+    "leave-requests": "leave_requests",
+    documents: "documents",
+    tasks: "tasks",
+    comments: "comments",
+    "activity-logs": "activity_logs",
+    notifications: "notifications",
+    milestones: "milestones",
+    "team-chat": "team_chat",
+  };
+  const collection = collectionMap[resource];
+  if (!collection) {
+    return res.status(404).json({ ok: false, error: "Unknown workspace resource." });
+  }
+
+  const query = req.query || {};
+  if (!Object.keys(query).length) {
+    try {
+      const urlObj = new URL(
+        req.url || "",
+        `http://${req.headers.host || "localhost"}`,
+      );
+      for (const [k, v] of urlObj.searchParams) query[k] = v;
+    } catch (_) {
+      /* ignore */
+    }
+  }
+
+  const method = req.method;
+  const idFromUrl = parseResourceIdFromUrl(url, resource);
+  const demoUser = buildDemoUser();
+
+  if (method === "GET") {
+    let data = list(collection);
+    if (resource === "comments" && query.taskId) {
+      data = data.filter((item) => String(item.taskId || "") === String(query.taskId));
+    }
+    if (resource === "activity-logs" && query.entityType) {
+      data = data.filter((item) => String(item.entityType || "") === String(query.entityType));
+    }
+    if (resource === "team-chat" && query.scope) {
+      data = data.filter((item) => String(item.scope || "") === String(query.scope));
+    }
+    const limit = Number.parseInt(query.limit, 10);
+    if (Number.isFinite(limit) && limit > 0) {
+      data = data.slice(0, Math.min(limit, data.length));
+    }
+    return res.status(200).json({ ok: true, data });
+  }
+
+  if (method === "POST") {
+    const body = req.body || {};
+    const now = Date.now();
+    const record = create(collection, {
+      ...body,
+      createdAt: body.createdAt || now,
+      updatedAt: now,
+      senderName: body.senderName || actor.displayName || demoUser.displayName,
+      userId: body.userId || actor.uid || demoUser.uid,
+    });
+    return res.status(201).json({ ok: true, data: record });
+  }
+
+  if (method === "PUT") {
+    if (resource === "notifications") {
+      if (req.body && req.body.markAllRead) {
+        const items = list(collection).map((item) => ({
+          ...item,
+          read: true,
+        }));
+        items.forEach((item) => update(collection, item.id, item));
+        return res.status(200).json({ ok: true, data: { updated: items.length } });
+      }
+      const notifId = (req.body && req.body.id) || idFromUrl || "";
+      if (notifId) {
+        const updated = update(collection, notifId, { read: true, updatedAt: Date.now() });
+        if (!updated) {
+          return res.status(404).json({ ok: false, error: "Notification not found." });
+        }
+        return res.status(200).json({ ok: true, data: updated });
+      }
+    }
+
+    const targetId = idFromUrl || (req.body && req.body.id) || query.id || "";
+    if (!targetId) {
+      return res.status(400).json({ ok: false, error: "Resource ID is required." });
+    }
+    const body = { ...(req.body || {}) };
+    delete body.id;
+    body.updatedAt = Date.now();
+    const updated = update(collection, targetId, body);
+    if (!updated) {
+      return res.status(404).json({ ok: false, error: "Resource not found." });
+    }
+    return res.status(200).json({ ok: true, data: updated });
+  }
+
+  if (method === "DELETE") {
+    const targetId = idFromUrl || (req.body && req.body.id) || query.id || "";
+    if (!targetId) {
+      return res.status(400).json({ ok: false, error: "Resource ID is required." });
+    }
+    const ok = remove(collection, targetId);
+    if (!ok) {
+      return res.status(404).json({ ok: false, error: "Resource not found." });
+    }
+    return res.status(200).json({ ok: true });
+  }
+
+  res.setHeader("Allow", "GET, POST, PUT, DELETE");
+  return res.status(405).json({ ok: false, error: "Method not allowed." });
 }
 
 // ---------------------------------------------------------------------------

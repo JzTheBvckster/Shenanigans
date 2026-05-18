@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Shenanigans - Sign In</title>
-    <link rel="stylesheet" href="/assets/styles.css?v=21">
+    <link rel="stylesheet" href="/assets/styles.css?v=24">
 </head>
 
 <body>
@@ -16,6 +16,11 @@
             <div class="auth-brand">
                 <h1>Shenanigans</h1>
                 <p>Enterprise Management System</p>
+                <div class="auth-brand-panel">
+                    <span>Role-based operations</span>
+                    <span>Project governance</span>
+                    <span>Team workflows</span>
+                </div>
             </div>
 
             <!-- LOGIN FORM -->
@@ -27,14 +32,14 @@
 
                 <div class="field-group">
                     <label for="loginEmail">EMAIL ADDRESS</label>
-                    <input type="email" id="loginEmail" placeholder="you@company.com" autocomplete="email">
+                    <input type="email" id="loginEmail" name="email" placeholder="you@company.com" autocomplete="email" spellcheck="false">
                     <div class="field-error" id="loginEmailError"></div>
                 </div>
 
                 <div class="field-group">
                     <label for="loginPassword">PASSWORD</label>
                     <div class="password-row">
-                        <input type="password" id="loginPassword" placeholder="Enter your password"
+                        <input type="password" id="loginPassword" name="password" placeholder="Enter your password"
                             autocomplete="current-password">
                         <button type="button" class="password-toggle"
                             onclick="togglePasswordVisibility('loginPassword', this)">Show</button>
@@ -46,7 +51,7 @@
                     <a href="#" id="forgotPasswordLink">Forgot password?</a>
                 </div>
 
-                <div class="auth-notice" id="loginNotice"></div>
+                <div class="auth-notice" id="loginNotice" aria-live="polite"></div>
                 <div class="auth-spinner" id="loginSpinner"></div>
 
                 <button class="btn-primary" id="loginBtn" onclick="doLogin()">Sign In</button>
@@ -65,20 +70,20 @@
 
                 <div class="field-group">
                     <label for="regName">FULL NAME</label>
-                    <input type="text" id="regName" placeholder="John Doe" autocomplete="name">
+                    <input type="text" id="regName" name="displayName" placeholder="John Doe" autocomplete="name">
                     <div class="field-error" id="regNameError"></div>
                 </div>
 
                 <div class="field-group">
                     <label for="regEmail">EMAIL ADDRESS</label>
-                    <input type="email" id="regEmail" placeholder="you@company.com" autocomplete="email">
+                    <input type="email" id="regEmail" name="email" placeholder="you@company.com" autocomplete="email" spellcheck="false">
                     <div class="field-error" id="regEmailError"></div>
                 </div>
 
                 <div class="field-group">
                     <label for="regPassword">PASSWORD</label>
                     <div class="password-row">
-                        <input type="password" id="regPassword" placeholder="Min 8 characters"
+                        <input type="password" id="regPassword" name="password" placeholder="Min 8 characters"
                             autocomplete="new-password">
                         <button type="button" class="password-toggle"
                             onclick="togglePasswordVisibility('regPassword', this)">Show</button>
@@ -88,7 +93,7 @@
 
                 <div class="field-group">
                     <label for="regRole">ROLE</label>
-                    <select id="regRole">
+                    <select id="regRole" name="role">
                         <option value="">Select a role</option>
                         <option value="Employee">Employee</option>
                         <option value="Project Manager">Project Manager</option>
@@ -98,7 +103,7 @@
 
                 <div class="field-group">
                     <label for="regDepartment">DEPARTMENT</label>
-                    <select id="regDepartment">
+                    <select id="regDepartment" name="department">
                         <option value="">Select department</option>
                         <option value="Engineering">Engineering</option>
                         <option value="Marketing">Marketing</option>
@@ -110,7 +115,7 @@
                     <div class="field-error" id="regDepartmentError"></div>
                 </div>
 
-                <div class="auth-notice" id="registerNotice"></div>
+                <div class="auth-notice" id="registerNotice" aria-live="polite"></div>
                 <div class="auth-spinner" id="registerSpinner"></div>
 
                 <button class="btn-primary" id="registerBtn" onclick="doRegister()">Create Account</button>
@@ -129,11 +134,11 @@
 
                 <div class="field-group">
                     <label for="forgotEmail">EMAIL ADDRESS</label>
-                    <input type="email" id="forgotEmail" placeholder="you@company.com" autocomplete="email">
+                    <input type="email" id="forgotEmail" name="email" placeholder="you@company.com" autocomplete="email" spellcheck="false">
                     <div class="field-error" id="forgotEmailError"></div>
                 </div>
 
-                <div class="auth-notice" id="forgotNotice"></div>
+                <div class="auth-notice" id="forgotNotice" aria-live="polite"></div>
                 <div class="auth-spinner" id="forgotSpinner"></div>
 
                 <button class="btn-primary" id="forgotBtn" onclick="doForgotPassword()">Send Reset Link</button>
@@ -142,10 +147,35 @@
                     <a href="#" id="backToLoginLink">Back to Sign In</a>
                 </div>
             </div>
+
+            <div class="demo-card hidden" id="demoCard">
+                <div class="demo-card-header">
+                    <span class="demo-pill">Demo Data</span>
+                    <h3>Explore the workspace</h3>
+                </div>
+                <p>Jump into a fully populated environment with sample teams, projects, and analytics.</p>
+                <div class="auth-notice" id="demoNotice" aria-live="polite"></div>
+                <div class="auth-spinner" id="demoSpinner"></div>
+                <div class="demo-actions">
+                    <button class="demo-role-btn" id="demoMdBtn" type="button" onclick="doDemoLogin('MANAGING_DIRECTOR')">
+                        <span class="demo-role-title">Director</span>
+                        <span class="demo-role-meta">Admin console</span>
+                    </button>
+                    <button class="demo-role-btn" id="demoPmBtn" type="button" onclick="doDemoLogin('PROJECT_MANAGER')">
+                        <span class="demo-role-title">PM</span>
+                        <span class="demo-role-meta">Team delivery</span>
+                    </button>
+                    <button class="demo-role-btn" id="demoEmployeeBtn" type="button" onclick="doDemoLogin('EMPLOYEE')">
+                        <span class="demo-role-title">Employee</span>
+                        <span class="demo-role-meta">My workspace</span>
+                    </button>
+                </div>
+                <div class="demo-meta">No signup required. Data resets between sessions.</div>
+            </div>
         </div>
     </div>
 
-    <script src="/assets/login.js?v=4"></script>
+    <script src="/assets/login.js?v=7"></script>
 </body>
 
 </html>
